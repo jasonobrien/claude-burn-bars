@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Example Claude Code status line script.
 # Combines the 5h context bar and 7d burn-rate bar into a single line.
 #

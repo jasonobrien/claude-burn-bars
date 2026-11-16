@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Claude Code context-window status bar.
 # Reads the Claude Code status line JSON from STDIN and renders
 # a compact 5-slot bar for the context window (5h) usage.

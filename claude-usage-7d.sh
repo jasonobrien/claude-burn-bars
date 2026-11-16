@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # claude-usage-7d.sh — Claude Code 7-day burn-rate calculator.
 #
 # Fetches 7-day usage from the Anthropic API, calculates the average
