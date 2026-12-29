@@ -11,12 +11,12 @@
 #   claude-usage-7d.sh [OPTIONS]
 #
 # Options:
-#   -b, --bar                  Compact status-bar output: "7d ▓░░░░ 🟢"
+#   -b, --bar                  Compact status-bar output: "3/7d ▓░░░░ 🟢"
 #   -w, --weekend-days DAYS    Comma-separated weekend day numbers to skip
 #                              (1=Mon … 7=Sun). Default: none (all days count).
 #                              Example: -w 5,6 for Israel (Fri+Sat)
 #                              Example: -w 6,7 for most countries (Sat+Sun)
-#   -t, --ttl SECONDS          Cache TTL in seconds. Default: 3600 (1 hour).
+#   -t, --ttl SECONDS          Cache TTL in seconds. Default: 300 (5 minutes).
 #                              Pass -t "" or --ttl="" to disable caching.
 #   -c, --cache-dir DIR        Cache directory. Default: $XDG_CACHE_HOME/claude-usage
 #                              or ~/.cache/claude-usage.
@@ -27,9 +27,8 @@ set -euo pipefail
 # --- Defaults ---
 BAR_MODE=false
 WEEKEND_DAYS=""
-CACHE_TTL=3600
-CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/claude-usage"
-CACHE_TTL_SET=false
+# shellcheck source=usage-cache.sh
+source "$(dirname "${BASH_SOURCE[0]}")/usage-cache.sh" # sets CACHE_TTL, CACHE_DIR
 
 # --- CLI parsing ---
 show_help() {
@@ -46,12 +45,12 @@ Usage:
   claude-usage-7d.sh [OPTIONS]
 
 Options:
-  -b, --bar                  Compact status-bar output: "7d ▓░░░░ 🟢"
+  -b, --bar                  Compact status-bar output: "3/7d ▓░░░░ 🟢"
   -w, --weekend-days DAYS    Comma-separated weekend day numbers to skip
                              (1=Mon … 7=Sun). Default: none (all days count).
                              Example: -w 5,6 for Israel (Fri+Sat)
                              Example: -w 6,7 for most countries (Sat+Sun)
-  -t, --ttl SECONDS          Cache TTL in seconds. Default: 3600 (1 hour).
+  -t, --ttl SECONDS          Cache TTL in seconds. Default: 300 (5 minutes).
                              Pass -t "" or --ttl="" to disable caching.
   -c, --cache-dir DIR        Cache directory.
                              Default: $XDG_CACHE_HOME/claude-usage
@@ -78,7 +77,7 @@ while [ $i -lt ${#args[@]} ]; do
     -h|--help) show_help ;;
     -b|--bar)  BAR_MODE=true ;;
     -w|--weekend-days|-w=*|--weekend-days=*) WEEKEND_DAYS=$(next_val) ;;
-    -t|--ttl|-t=*|--ttl=*)                   CACHE_TTL=$(next_val); CACHE_TTL_SET=true ;;
+    -t|--ttl|-t=*|--ttl=*)                   CACHE_TTL=$(next_val) ;;
     -c|--cache-dir|-c=*|--cache-dir=*)       CACHE_DIR=$(next_val) ;;
   esac
   i=$((i + 1))
@@ -87,64 +86,7 @@ done
 # Normalize comma-separated weekend days → space-separated.
 WEEKEND_DAYS="${WEEKEND_DAYS//,/ }"
 
-# --- Caching ---
-# When TTL is set to empty string, caching is disabled.
-# Otherwise the API response is cached to avoid redundant requests.
-
-CACHE_FILE="$CACHE_DIR/7d-response.json"
-
-fetch_from_api() {
-  local token
-  if [[ "$(uname)" == "Darwin" ]]; then
-    token=$(
-      security find-generic-password -s "Claude Code-credentials" -w 2>/dev/null \
-        | jq -r '.claudeAiOauth.accessToken'
-    )
-  else
-    token=$(
-      jq -r '.claudeAiOauth.accessToken' "$HOME/.claude/.credentials.json" 2>/dev/null
-    )
-  fi
-
-  if [ -z "$token" ] || [ "$token" = "null" ]; then
-    echo "Error: could not retrieve Claude Code access token from Keychain" >&2
-    exit 1
-  fi
-
-  curl -s -f \
-    -H "Accept: application/json" \
-    -H "Content-Type: application/json" \
-    -H "User-Agent: claude-code/2.0.32" \
-    -H "Authorization: Bearer $token" \
-    -H "anthropic-beta: oauth-2025-04-20" \
-    "https://api.anthropic.com/api/oauth/usage" \
-  || { echo "Error: API request failed" >&2; exit 1; }
-}
-
-cache_is_stale() {
-  [ ! -f "$CACHE_FILE" ] && return 0
-  local mtime
-  if [[ "$(uname)" == "Darwin" ]]; then
-    mtime=$(stat -f %m "$CACHE_FILE" 2>/dev/null || echo 0)
-  else
-    mtime=$(stat -c %Y "$CACHE_FILE" 2>/dev/null || echo 0)
-  fi
-  local age=$(( $(date +%s) - mtime ))
-  [ "$age" -gt "$CACHE_TTL" ]
-}
-
-if [ -z "$CACHE_TTL" ]; then
-  # Caching disabled — always fetch live.
-  response=$(fetch_from_api)
-else
-  if cache_is_stale; then
-    mkdir -p "$CACHE_DIR"
-    response=$(fetch_from_api)
-    echo "$response" > "$CACHE_FILE"
-  else
-    response=$(cat "$CACHE_FILE")
-  fi
-fi
+response=$(get_usage)
 
 # --- Parse API response ---
 
@@ -157,21 +99,6 @@ if [ -z "$utilization" ] || [ "$utilization" = "null" ]; then
 fi
 
 # --- Epoch helpers ---
-
-parse_iso_epoch() {
-  # Parse an ISO 8601 timestamp (with optional fractional seconds and tz offset) to Unix epoch.
-  local ts="$1"
-  if [[ "$(uname)" == "Darwin" ]]; then
-    # Strip fractional seconds; convert colon in tz offset (+HH:MM → +HHMM) for BSD date.
-    local ts_clean
-    ts_clean=$(printf '%s' "$ts" \
-      | sed 's/\.[0-9]*//' \
-      | sed 's/\([+-][0-9][0-9]\):\([0-9][0-9]\)$/\1\2/')
-    date -j -f "%Y-%m-%dT%H:%M:%S%z" "$ts_clean" "+%s"
-  else
-    date -d "$ts" "+%s"
-  fi
-}
 
 epoch_to_local_date() {
   # Convert a Unix epoch to a YYYY-MM-DD string in the local timezone.
@@ -289,7 +216,11 @@ if [ "$BAR_MODE" = true ]; then
     icon="🟢"
   fi
 
-  printf "7d %s %s\n" "$bar" "$icon"
+  # Which day of the 7-day window this is, counting from 1.
+  day=$(( (now_epoch - window_start_epoch) / 86400 + 1 ))
+  [ "$day" -gt 7 ] && day=7
+
+  printf "%d/7d %s %s\n" "$day" "$bar" "$icon"
 else
   remaining_h=$(( remaining_work_secs / 3600 ))
   remaining_m=$(( (remaining_work_secs % 3600) / 60 ))

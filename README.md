@@ -3,10 +3,10 @@
 Don't you hate it when your Claude usage allowance runs out mid-flow and you're stuck waiting for the window to reset? These scripts give you a heads-up before that happens — compact burn-rate bars you can drop into your [Claude Code status line](https://code.claude.com/docs/en/statusline).
 
 ```
-5h ▓▓░░░ 🟢 │ 7d ▓▓░░░ 🟢
+5h ▓▓░░░ 🟢 2h05m │ 3/7d ▓▓░░░ 🟢
 ```
 
-The **5h bar** shows your current context-window usage. The **7d bar** tracks your rolling 7-day API utilization, calculates your burn rate per work day, and warns you if you're on pace to hit the limit before the window resets.
+The **5h bar** shows how much of your account's 5-hour limit is used and the time until it resets. The **7d bar** tracks your rolling 7-day API utilization, calculates your burn rate per work day, and warns you if you're on pace to hit the limit before the window resets.
 
 Credit due: Inspired by [this post](https://codelynx.dev/posts/claude-code-usage-limits-statusline)
 
@@ -15,7 +15,8 @@ Credit due: Inspired by [this post](https://codelynx.dev/posts/claude-code-usage
 | Script | What it does |
 |---|---|
 | `claude-usage-7d.sh` | Fetches 7-day utilization from the Anthropic API, projects burn rate per work day, warns if you'll exceed the limit. Supports caching, configurable weekends, and a compact `--bar` mode for status lines. |
-| `claude-usage-5h.sh` | Reads Claude Code's [status line JSON](https://code.claude.com/docs/en/statusline#full-json-schema) from stdin and renders context-window usage as a compact bar. |
+| `claude-usage-5h.sh` | Renders 5-hour limit usage as a compact bar with a countdown to the reset. |
+| `usage-cache.sh` | Fetches and caches the API response. Sourced by both scripts, so keep it in the same folder. |
 | `statusline.sh` | Example status line script showing how to combine both bars into your own setup. |
 
 ## Install
@@ -28,7 +29,7 @@ git clone https://github.com/guyw/claude-statusline-burn-bars.git
 cd claude-statusline-burn-bars
 chmod +x *.sh
 # Copy to a folder on your PATH
-cp claude-usage-7d.sh claude-usage-5h.sh <somewhere-on-your-PATH>/
+cp claude-usage-7d.sh claude-usage-5h.sh usage-cache.sh <somewhere-on-your-PATH>/
 ```
 
 ## Add to your status line
@@ -37,10 +38,8 @@ Call the scripts from your own Claude Code status line script. Here's a minimal 
 
 ```bash
 #!/bin/bash
-input=$(cat)
-
-# 5h context bar (reads status line JSON from stdin)
-bar_5h=$(echo "$input" | claude-usage-5h.sh)
+# 5h limit bar
+bar_5h=$(claude-usage-5h.sh)
 
 # 7d burn rate bar (cached, skips Sat+Sun)
 bar_7d=$(claude-usage-7d.sh -b -w 6,7)
@@ -79,7 +78,7 @@ claude-usage-7d.sh
 ### Options
 
 ```bash
-claude-usage-7d.sh --bar           # Compact output: 7d ▓▓░░░ 🟢
+claude-usage-7d.sh --bar           # Compact output: 3/7d ▓▓░░░ 🟢
 claude-usage-7d.sh -w 6,7          # Skip Sat+Sun
 claude-usage-7d.sh -w 5,6          # Skip Fri+Sat
 claude-usage-7d.sh -t ""           # Disable cache (always fetch live)
@@ -104,15 +103,15 @@ By default every day counts. Use `-w` to skip weekend days (1=Mon ... 7=Sun):
 
 ### Caching
 
-The API response is cached at `~/.cache/claude-usage/7d-response.json` with a default TTL of 1 hour. This avoids hitting the API on every status line refresh. Both the cache directory (`-c`) and TTL (`-t`) are configurable. Pass `-t ""` to disable caching entirely.
+The API response is cached at `~/.cache/claude-usage/7d-response.json` with a default TTL of 5 minutes. Both bars and all sessions share it. If a refresh fails, the old response is kept and the next try waits a minute. This avoids hitting the API on every status line refresh. Both the cache directory (`-c`) and TTL (`-t`) are configurable. Pass `-t ""` to disable caching entirely.
 
-## 5-hour context window
+## 5-hour limit
 
-Reads `context_window.used_percentage` from stdin (the JSON that Claude Code pipes to status line scripts):
+Shows account-wide usage of the 5-hour limit, so it reads the same in every session:
 
 ```bash
-echo '{"context_window":{"used_percentage":42}}' | claude-usage-5h.sh
-# 5h ▓▓░░░ 🟢
+claude-usage-5h.sh
+# 5h ▓▓░░░ 🟢 2h05m
 ```
 
 ### Icons by threshold
